@@ -12,7 +12,7 @@ import os
 
 // MARK: - Reusable Components
 
-private struct SectionHeader: View {
+struct SectionHeader: View {
     let title: String
     let systemImage: String
     let tint: Color
@@ -127,6 +127,7 @@ struct SettingsView: View {
             audioDeviceSection
             recognitionSection
             afterTranscriptionSection
+            TranslationSettingsSection()
             feedbackSection
             meetingSection
             generalSection

@@ -84,6 +84,12 @@ final class WisprAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
     /// Global hotkey registration (Carbon Events).
     let hotkeyMonitor = HotkeyMonitor()
 
+    /// Listens for the translate key (T) while a dictation is recording.
+    let translationKeyMonitor = HotkeyMonitor(id: 2)
+
+    /// On-device translation for "Dictate & Translate".
+    let textTranslationService = TextTranslationService()
+
     /// On-device AI text correction using FoundationModels.
     let textCorrectionService = TextCorrectionService()
 
@@ -181,7 +187,9 @@ final class WisprAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate 
             textCorrectionService: textCorrectionService,
             hotkeyMonitor: hotkeyMonitor,
             permissionManager: permissionManager,
-            settingsStore: settingsStore
+            settingsStore: settingsStore,
+            textTranslationService: textTranslationService,
+            translationKeyMonitor: translationKeyMonitor
         )
         stateManager = sm
 

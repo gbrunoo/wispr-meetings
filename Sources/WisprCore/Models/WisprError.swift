@@ -47,6 +47,11 @@ public nonisolated enum WisprError: Error, Sendable, Equatable {
     
     /// Text insertion failed with a specific error message.
     case textInsertionFailed(String)
+
+    // MARK: - Translation
+
+    /// Translating the dictation failed; the original text was inserted instead.
+    case translationFailed(String)
     
     // MARK: - Hotkey
     
@@ -96,6 +101,8 @@ extension WisprError: LocalizedError {
             return "No speech was detected in the recording."
         case .textInsertionFailed(let message):
             return "Text insertion failed: \(message)"
+        case .translationFailed(let message):
+            return message
         case .hotkeyConflict(let message):
             return "Hotkey conflict: \(message)"
         case .hotkeyRegistrationFailed:

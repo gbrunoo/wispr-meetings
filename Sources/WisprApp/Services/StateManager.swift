@@ -44,13 +44,24 @@ final class StateManager {
     /// When nil, the overlay shows the default "Processing..." label.
     var processingStatusText: String?
 
+    /// Whether the current dictation will be translated into
+    /// `settingsStore.translationTargetLanguage` before it is inserted.
+    ///
+    /// Toggled by pressing the translate key (T) while recording; cleared when
+    /// the app returns to idle.
+    var translationArmed = false
+
     // MARK: - Dependencies
 
     private let audioEngine: AudioEngine
     private let whisperService: any TranscriptionEngine
     private let textInsertionService: any TextInserting
     private let textCorrectionService: any TextCorrecting
+    private let textTranslationService: (any TextTranslating)?
     private let hotkeyMonitor: HotkeyMonitor
+    /// Listens for the translate key, registered only while recording so it never
+    /// takes the key away from other apps.
+    private let translationKeyMonitor: HotkeyMonitor?
     private let permissionManager: PermissionManager
     private let settingsStore: SettingsStore
     private let soundFeedback: SoundFeedbackService
@@ -76,6 +87,8 @@ final class StateManager {
     ///   - hotkeyMonitor: The global hotkey monitor.
     ///   - permissionManager: The permission manager.
     ///   - settingsStore: The persistent settings store.
+    ///   - textTranslationService: Translates dictations when the translate key is pressed.
+    ///   - translationKeyMonitor: Listens for the translate key while recording.
     init(
         audioEngine: AudioEngine,
         whisperService: any TranscriptionEngine,
@@ -83,13 +96,17 @@ final class StateManager {
         textCorrectionService: any TextCorrecting,
         hotkeyMonitor: HotkeyMonitor,
         permissionManager: PermissionManager,
-        settingsStore: SettingsStore
+        settingsStore: SettingsStore,
+        textTranslationService: (any TextTranslating)? = nil,
+        translationKeyMonitor: HotkeyMonitor? = nil
     ) {
         self.audioEngine = audioEngine
         self.whisperService = whisperService
         self.textInsertionService = textInsertionService
         self.textCorrectionService = textCorrectionService
+        self.textTranslationService = textTranslationService
         self.hotkeyMonitor = hotkeyMonitor
+        self.translationKeyMonitor = translationKeyMonitor
         self.permissionManager = permissionManager
         self.settingsStore = settingsStore
         self.soundFeedback = SoundFeedbackService(settingsStore: settingsStore)
@@ -162,6 +179,75 @@ final class StateManager {
         }
     }
 
+    // MARK: - Translate Key
+
+    /// Virtual key code of the T key (`kVK_ANSI_T`).
+    static let translateKeyCode: UInt32 = 17
+
+    /// Toggles translation for the current dictation. Ignored unless recording.
+    func toggleTranslation() {
+        guard appState == .recording, settingsStore.translationEnabled else { return }
+        translationArmed.toggle()
+        let target = settingsStore.translationTargetLanguage.displayName
+        AccessibilityNotification.Announcement(
+            translationArmed ? "Will translate to \(target)" : "Translation off"
+        ).post()
+    }
+
+    /// Starts listening for the translate key for the dictation that just began.
+    ///
+    /// The key is T with the dictation hotkey's modifiers, so with the default
+    /// ⌥Space the user presses ⌥T without letting go of Option. For a bare Fn or
+    /// Right Option hotkey, it is T alone.
+    private func armTranslationKey() {
+        guard settingsStore.translationEnabled, let monitor = translationKeyMonitor,
+              textTranslationService != nil,
+              settingsStore.hotkeyKeyCode != Self.translateKeyCode else { return }
+        let modifiers = HotkeyMonitor.isModifierOnlyHotkey(
+            keyCode: settingsStore.hotkeyKeyCode, modifiers: settingsStore.hotkeyModifiers)
+            ? 0 : settingsStore.hotkeyModifiers
+        monitor.onHotkeyDown = { [weak self] in
+            Task { @MainActor in self?.toggleTranslation() }
+        }
+        do {
+            try monitor.register(keyCode: Self.translateKeyCode, modifiers: modifiers)
+        } catch {
+            Log.stateManager.warning(
+                "armTranslationKey — could not register translate key: \(error.localizedDescription)")
+        }
+    }
+
+    /// Stops listening for the translate key. Leaves `translationArmed` as it is,
+    /// so the choice still applies to the recording being processed.
+    private func disarmTranslationKey() {
+        translationKeyMonitor?.unregister()
+    }
+
+    /// Translates `text` when this dictation was marked for translation.
+    ///
+    /// - Returns: The text to insert, and the error to show afterwards when the
+    ///   translation failed and the original text is inserted instead.
+    private func applyTranslation(to text: String, detectedLanguage: String?) async
+        -> (text: String, failure: String?)
+    {
+        guard translationArmed, let service = textTranslationService, !text.isEmpty else {
+            return (text, nil)
+        }
+        let target = settingsStore.translationTargetLanguage
+        processingStatusText = "Translating to \(target.displayName)…"
+        defer { processingStatusText = nil }
+        do {
+            let translated = try await service.translate(
+                text,
+                sourceCode: settingsStore.languageMode.languageCode ?? detectedLanguage,
+                to: target)
+            return (translated, nil)
+        } catch {
+            Log.stateManager.warning("Translation failed: \(error.localizedDescription)")
+            return (text, error.localizedDescription)
+        }
+    }
+
     // MARK: - Hands-Free Toggle
 
     /// Toggles recording state for hands-free mode.
@@ -219,6 +305,7 @@ final class StateManager {
                 // `guard appState == .recording` check.
                 self.appState = .processing
                 self.audioLevelStream = nil
+                self.disarmTranslationKey()
 
                 await self.audioEngine.cancelCapture()
 
@@ -343,7 +430,10 @@ final class StateManager {
         // final say on the spelling of known proper nouns.
         let vocabCorrected = applyVocabularyCorrection(to: corrected, detectedLanguage: detectedLanguage)
 
-        let finalText = applyAutoSuffix(to: vocabCorrected)
+        // Translation runs last, on the cleaned-up text in the spoken language.
+        let translation = await applyTranslation(to: vocabCorrected, detectedLanguage: detectedLanguage)
+
+        let finalText = applyAutoSuffix(to: translation.text)
 
         do {
             try await textInsertionService.insertText(finalText)
@@ -352,7 +442,11 @@ final class StateManager {
 
             AccessibilityNotification.Announcement("Text inserted")
                 .post()
-            await resetToIdle()
+            if let failure = translation.failure {
+                await handleError(.translationFailed(failure))
+            } else {
+                await resetToIdle()
+            }
         } catch {
             ClipboardService.copy(finalText)
             await handleError(
@@ -425,6 +519,8 @@ final class StateManager {
         // Transition to recording state
         appState = .recording
         errorMessage = nil
+        translationArmed = false
+        armTranslationKey()
 
         soundFeedback.play(.recordingStarted)
 
@@ -488,6 +584,8 @@ final class StateManager {
         // Cancel any active EOU monitoring so it doesn't race with this path
         cancelEouMonitoring()
 
+        disarmTranslationKey()
+
         // Requirement 2.2: Stop capture and get audio samples
         let audioSamples = await audioEngine.stopCapture()
         audioLevelStream = nil
@@ -546,6 +644,8 @@ final class StateManager {
         Log.stateManager.error("handleError — \(error.localizedDescription)")
 
         // Cancel any pending audio capture
+        disarmTranslationKey()
+        translationArmed = false
         await audioEngine.cancelCapture()
         audioLevelStream = nil
 
@@ -596,6 +696,8 @@ final class StateManager {
         errorDismissTask?.cancel()
         errorDismissTask = nil
         cancelEouMonitoring()
+        disarmTranslationKey()
+        translationArmed = false
         appState = .idle
         errorMessage = nil
         audioLevelStream = nil

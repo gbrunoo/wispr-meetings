@@ -131,6 +131,9 @@ enum SFSymbols {
     /// Text output icon for after-transcription section.
     static let textOutput = "text.badge.checkmark"
 
+    /// Dictate & Translate settings section.
+    static let translate = "translate"
+
     /// Bell icon for feedback section.
     static let feedback = "bell"
 

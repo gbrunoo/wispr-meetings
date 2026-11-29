@@ -217,6 +217,25 @@ final class SettingsStore {
         }
     }
 
+    // MARK: - Dictate & Translate Settings
+
+    /// When true, pressing the translate key while recording translates that
+    /// dictation into `translationTargetLanguage`.
+    var translationEnabled: Bool {
+        didSet {
+            guard !isLoading else { return }
+            defaults.set(translationEnabled, forKey: Keys.translationEnabled)
+        }
+    }
+
+    /// The language dictations are translated into.
+    var translationTargetLanguage: TranslationLanguage {
+        didSet {
+            guard !isLoading else { return }
+            defaults.set(translationTargetLanguage.rawValue, forKey: Keys.translationTargetLanguage)
+        }
+    }
+
     // MARK: - Custom Vocabulary Settings
 
     /// When true, transcriptions are corrected against `customVocabulary` so
@@ -263,6 +282,8 @@ final class SettingsStore {
         static let autoSendEnterEnabled = "autoSendEnterEnabled"
         static let aiTextCorrectionEnabled = "aiTextCorrectionEnabled"
         static let aiTextCorrectionStyle = "aiTextCorrectionStyle"
+        static let translationEnabled = "translationEnabled"
+        static let translationTargetLanguage = "translationTargetLanguage"
         static let customVocabularyEnabled = "customVocabularyEnabled"
         static let customVocabulary = "customVocabulary"
     }
@@ -294,6 +315,8 @@ final class SettingsStore {
         static let autoSendEnterEnabled: Bool = false
         static let aiTextCorrectionEnabled: Bool = false
         static let aiTextCorrectionStyle: CorrectionStyle = .minimal
+        static let translationEnabled: Bool = false
+        static let translationTargetLanguage: TranslationLanguage = .english
         static let customVocabularyEnabled: Bool = false
         static let customVocabulary: [String] = []
     }
@@ -329,6 +352,8 @@ final class SettingsStore {
         self.autoSendEnterEnabled = Defaults.autoSendEnterEnabled
         self.aiTextCorrectionEnabled = Defaults.aiTextCorrectionEnabled
         self.aiTextCorrectionStyle = Defaults.aiTextCorrectionStyle
+        self.translationEnabled = Defaults.translationEnabled
+        self.translationTargetLanguage = Defaults.translationTargetLanguage
         self.customVocabularyEnabled = Defaults.customVocabularyEnabled
         self.customVocabulary = Defaults.customVocabulary
 
@@ -365,6 +390,8 @@ final class SettingsStore {
         autoSendEnterEnabled = Defaults.autoSendEnterEnabled
         aiTextCorrectionEnabled = Defaults.aiTextCorrectionEnabled
         aiTextCorrectionStyle = Defaults.aiTextCorrectionStyle
+        translationEnabled = Defaults.translationEnabled
+        translationTargetLanguage = Defaults.translationTargetLanguage
         customVocabularyEnabled = Defaults.customVocabularyEnabled
         customVocabulary = Defaults.customVocabulary
     }
@@ -395,6 +422,8 @@ final class SettingsStore {
         defaults.set(removeFillerWords, forKey: Keys.removeFillerWords)
         defaults.set(autoSendEnterEnabled, forKey: Keys.autoSendEnterEnabled)
         defaults.set(aiTextCorrectionEnabled, forKey: Keys.aiTextCorrectionEnabled)
+        defaults.set(translationEnabled, forKey: Keys.translationEnabled)
+        defaults.set(translationTargetLanguage.rawValue, forKey: Keys.translationTargetLanguage)
         defaults.set(customVocabularyEnabled, forKey: Keys.customVocabularyEnabled)
 
         if let encoded = try? JSONEncoder().encode(languageMode) {
@@ -512,6 +541,17 @@ final class SettingsStore {
             let decoded = try? JSONDecoder().decode(CorrectionStyle.self, from: data)
         {
             self.aiTextCorrectionStyle = decoded
+        }
+
+        // Load Dictate & Translate settings
+        if defaults.object(forKey: Keys.translationEnabled) != nil {
+            self.translationEnabled = defaults.bool(forKey: Keys.translationEnabled)
+        }
+
+        if let raw = defaults.string(forKey: Keys.translationTargetLanguage),
+            let language = TranslationLanguage(rawValue: raw)
+        {
+            self.translationTargetLanguage = language
         }
 
         // Load custom vocabulary settings

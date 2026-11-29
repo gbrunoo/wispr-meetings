@@ -133,8 +133,22 @@ struct RecordingOverlayView: View {
                 .accessibilityHidden(true)
 
             audioLevelMeter
+
+            if stateManager.translationArmed {
+                // Shows the target, e.g. "→ EN", so the user sees the translate key took.
+                Text("→ \(settingsStore.translationTargetLanguage.rawValue.uppercased())")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(theme.accentColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(theme.accentColor.opacity(0.15), in: Capsule())
+                    .transition(.opacity)
+                    .accessibilityLabel(
+                        "Translating to \(settingsStore.translationTargetLanguage.displayName)")
+            }
         }
         .padding(.horizontal, 20)
+        .motionRespectingAnimation(value: stateManager.translationArmed)
     }
 
     /// Processing state: spinner + label.

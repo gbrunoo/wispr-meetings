@@ -86,11 +86,22 @@ final class HotkeyMonitor {
     /// Observer token for NSWorkspace.didWakeNotification.
     private var wakeObserver: (any NSObjectProtocol)?
 
-    /// Unique hotkey ID used to identify our hotkey in Carbon callbacks.
-    private static let hotkeyID = EventHotKeyID(
-        signature: OSType(0x5749_5350), // "WISP" in hex
-        id: 1
-    )
+    /// Unique hotkey ID used to identify this monitor's hotkey in Carbon callbacks.
+    ///
+    /// Each monitor needs its own `id`: every installed handler sees every hotkey
+    /// event, and the first one to claim it consumes it.
+    private let hotkeyID: EventHotKeyID
+
+    /// Creates a monitor.
+    ///
+    /// - Parameter id: Distinguishes this monitor's Carbon hotkey from those of
+    ///   other monitors in the app. The dictation hotkey uses `1`.
+    init(id: UInt32 = 1) {
+        hotkeyID = EventHotKeyID(
+            signature: OSType(0x5749_5350), // "WISP" in hex
+            id: id
+        )
+    }
 
     // MARK: - System-Reserved Shortcuts
 
@@ -100,6 +111,12 @@ final class HotkeyMonitor {
         "49-4352",  // ⌘⌥Space (Character Viewer)
         "49-1280",  // ⌃Space (Input Sources)
     ]
+
+    /// Whether this combination is a bare Fn/Globe or Right Option key, which is
+    /// handled by an event tap rather than as a Carbon hotkey.
+    static func isModifierOnlyHotkey(keyCode: UInt32, modifiers: UInt32) -> Bool {
+        modifiers == 0 && (keyCode == fnKeyCode || keyCode == rightOptionKeyCode)
+    }
 
     // MARK: - Registration
 
@@ -279,7 +296,7 @@ final class HotkeyMonitor {
         let regStatus = RegisterEventHotKey(
             keyCode,
             modifiers,
-            Self.hotkeyID,
+            hotkeyID,
             GetApplicationEventTarget(),
             0,
             &hotKeyRef
@@ -307,8 +324,8 @@ final class HotkeyMonitor {
         )
 
         guard status == noErr else { return status }
-        guard hotKeyID.signature == Self.hotkeyID.signature,
-              hotKeyID.id == Self.hotkeyID.id else {
+        guard hotKeyID.signature == self.hotkeyID.signature,
+              hotKeyID.id == self.hotkeyID.id else {
             return OSStatus(eventNotHandledErr)
         }
 
